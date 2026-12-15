@@ -5,6 +5,7 @@ import numpy as np
 import random
 from multiprocess import Pool
 import ot
+import argparse
 import ot.plot
 import time
 import cmath
@@ -13,6 +14,7 @@ from config import *
 from joblib import Parallel, delayed
 from scipy.stats import chi2
 from scipy.optimize import differential_evolution, minimize
+from dalitz_continuous_np import *
 
 start_time = time.perf_counter()
 
@@ -34,7 +36,7 @@ def lambda_eps(eps):
     delta_third = delta(M**2 - s_plus - s_minus)
     delta_arr   = np.array([delta_plus, delta_minus, delta_third])  # (3, 68, 68)
 
-    k = np.array([eps*np.pi/100, 0, 0]).reshape(3, 1, 1)
+    k = np.array([0, 0, eps*np.pi/100]).reshape(3, 1, 1)
     phi_weak = k
     
     BW_abs = np.array([
@@ -56,7 +58,7 @@ def A_eps(eps):
     delta_third = delta(M**2 - s_plus - s_minus)
     delta_arr   = np.array([delta_plus, delta_minus, delta_third])  # (3, 68, 68)
 
-    k = np.array([eps*np.pi/100, 0, 0]).reshape(3, 1, 1)
+    k = np.array([0, 0, eps*np.pi/100]).reshape(3, 1, 1)
     phi_weak = k
     
     BW_abs = np.array([
@@ -244,8 +246,8 @@ def build_null(eps, N_evt, x_max):
         rng = np.random.default_rng(seed_base)
 
         # ── Null: generate at eps=0, fit eps, compute LR ──────────────────
-        ev_n_B    = sample_events(N_evt, C_0, S_0, sig_ref, +1, rng)
-        ev_n_Bbar = sample_events(N_evt, C_0, S_0, sig_ref, -1, rng)
+        ev_n_B    = sample_events_continuous(N_evt, 0, sig_ref, +1, rng)
+        ev_n_Bbar = sample_events_continuous(N_evt, 0, sig_ref, -1, rng)
         T_nvals[i], _ = wilks_stat(ev_n_B, ev_n_Bbar, 0.0, seed=seed_base)
     return T_nvals
 
@@ -259,8 +261,8 @@ def compute_cpv(eps, N_evt, x_max):
     for i in tqdm(range(n_draws)):
         seed_base = abs(int(eps * 1000)) * 10000 + i
         rng = np.random.default_rng(seed_base)
-        ev_B    = sample_events(N_evt, C_field, S_field, sig, +1, rng)
-        ev_Bbar = sample_events(N_evt, C_field, S_field, sig, -1, rng)
+        ev_B    = sample_events_continuous(N_evt, eps, sig, +1, rng)
+        ev_Bbar = sample_events_continuous(N_evt, eps, sig, -1, rng)
         
         T_vals[i], _ = wilks_stat(ev_B, ev_Bbar, eps, seed=seed_base + 1)
 
@@ -269,19 +271,34 @@ def compute_cpv(eps, N_evt, x_max):
 if __name__ == "__main__":
 
     #Scan through all weak phases and save results
-    eps_scan = np.linspace(0,200,20)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--n_events", type=int, default=500, help="no. of events to sample")
+    ap.add_argument("--n_weak", type=int, default=20, help="no. of weak phases to scan")
+    ap.add_argument("--out_null", default="NP_null_g3.npy", help="null output file (.npy)")
+    ap.add_argument("--out_obs", default="NP_cpv_g3.npy", help="observed test statistic output file (.npy)")
+    ap.add_argument("--xmax", type = float, default = "10.0", help = "max time")
+    ap.add_argument("--n_nulls", type=int, default=500, help="no. of EMDs in null hypothesis")
+    a = ap.parse_args()
+
+    x_max  = a.xmax
+    N_evt  = a.n_events
+    n_null = a.n_nulls
+    n_weak = a.n_weak
+    n_pseudo = 100
+    
+    eps_scan = np.linspace(0, 200, a.n_weak)
 
     results = np.array(Parallel(n_jobs=-1, backend="loky")(
-            delayed(compute_cpv)(eps, N_evt = 1000, x_max = 10)
+            delayed(compute_cpv)(eps, N_evt = N_evt, x_max = x_max)
             for eps in tqdm(eps_scan, desc="Computing CPV")
         ), dtype = object)
-    results_null = build_null(0.0, N_evt = 1000, x_max = 10)
+    results_null = build_null(0.0, N_evt = N_evt, x_max = x_max)
     T_cpv = results
     T_null = results_null
 
     
-    np.save("NP_null_g1.npy", T_null)    
-    np.save("NP_cpv_g1.npy", T_cpv)
+    np.save(a.out_null, T_null)    
+    np.save(a.out_obs, T_cpv)
     
     end_time = time.perf_counter()
 
